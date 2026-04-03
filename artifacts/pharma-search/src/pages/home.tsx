@@ -182,7 +182,7 @@ export default function Home() {
                         <TableCell>
                           <div className="flex items-center gap-2">
                             <span className="text-lg" title={result.country}>
-                              {result.country === "Ukraine" ? "🇺🇦" : result.country === "Egypt" ? "🇪🇬" : result.country === "Turkey" ? "🇹🇷" : result.country === "Germany" ? "🇩🇪" : result.country === "Uzbekistan" ? "🇺🇿" : result.country === "Belarus" ? "🇧🇾" : result.country === "Kazakhstan" ? "🇰🇿" : ""}
+                              {result.country === "Ukraine" ? "🇺🇦" : result.country === "Egypt" ? "🇪🇬" : result.country === "Turkey" ? "🇹🇷" : result.country === "Germany" ? "🇩🇪" : result.country === "Uzbekistan" ? "🇺🇿" : result.country === "Belarus" ? "🇧🇾" : result.country === "Kazakhstan" ? "🇰🇿" : result.country === "Poland" ? "🇵🇱" : ""}
                             </span>
                             <span className="text-sm">{result.source}</span>
                           </div>

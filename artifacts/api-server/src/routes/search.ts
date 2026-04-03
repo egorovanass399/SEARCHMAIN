@@ -26,6 +26,7 @@ interface ExchangeRates {
   uzs_to_rub: number;
   byn_to_rub: number;
   kzt_to_rub: number;
+  pln_to_rub: number;
   updated_at: string;
 }
 
@@ -56,6 +57,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
       const rubToUzs = data.rates["UZS"] || 0;
       const rubToByn = data.rates["BYN"] || 0;
       const rubToKzt = data.rates["KZT"] || 0;
+      const rubToPln = data.rates["PLN"] || 0;
       return {
         uah_to_rub: rubToUah > 0 ? 1 / rubToUah : 1.8,
         egp_to_rub: 1.98,
@@ -64,6 +66,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
         uzs_to_rub: rubToUzs > 0 ? 1 / rubToUzs : 0.0077,
         byn_to_rub: rubToByn > 0 ? 1 / rubToByn : 29,
         kzt_to_rub: rubToKzt > 0 ? 1 / rubToKzt : 0.21,
+        pln_to_rub: rubToPln > 0 ? 1 / rubToPln : 24,
         updated_at: new Date().toISOString(),
       };
     }
@@ -78,6 +81,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
     uzs_to_rub: 0.0077,
     byn_to_rub: 29,
     kzt_to_rub: 0.21,
+    pln_to_rub: 24,
     updated_at: new Date().toISOString(),
   };
 }
@@ -394,9 +398,83 @@ async function searchApteka103Kz(query: string): Promise<RawMedItem[]> {
   }
 }
 
+async function searchApteline(query: string): Promise<RawMedItem[]> {
+  // Uses Luigi's Box search API embedded in apteline.pl (tracker 423055-508606)
+  const apiUrl = `https://live.luigisbox.com/search?tracker_id=423055-508606&q=${encodeURIComponent(query)}&f[]=type:item&size=10`;
+  try {
+    const response = await fetch(apiUrl, {
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) {
+      logger.warn({ status: response.status }, "apteline.pl Luigi's Box API failed");
+      return [];
+    }
+    const data = (await response.json()) as {
+      results?: {
+        hits?: Array<{
+          attributes?: Record<string, unknown>;
+        }>;
+      };
+    };
+    const hits = data?.results?.hits || [];
+    const results: RawMedItem[] = [];
+
+    for (const hit of hits) {
+      const attrs = hit.attributes || {};
+      const title = (attrs["title"] as string) || "";
+      if (!title) continue;
+
+      const priceAmount = attrs["price_amount"] as number | undefined;
+      if (!priceAmount || priceAmount <= 0) continue;
+
+      const webUrls = (attrs["web_url"] as string[]) || [];
+      const productUrl = webUrls[0] || "";
+      const substancja = ((attrs["Substancja czynna"] as string[]) || [])[0] || "";
+      const brand = ((attrs["brand"] as string[]) || [])[0] || "";
+
+      // Extract dosage from title (e.g. "400 mg", "200 mg/5 ml")
+      const dosageMatch = title.match(/(\d+(?:[,\.]\d+)?)\s*(mg|ml|g|mcg)(?:\/(\d+(?:[,\.]\d+)?)\s*(mg|ml|g))?/i);
+      const dosage = dosageMatch
+        ? dosageMatch[3]
+          ? `${dosageMatch[1]} ${dosageMatch[2].toLowerCase()}/${dosageMatch[3]} ${dosageMatch[4]?.toLowerCase()}`
+          : `${dosageMatch[1]} ${dosageMatch[2].toLowerCase().replace("mg","мг").replace("ml","мл").replace(/^g$/,"г").replace("mcg","мкг")}`
+        : "";
+
+      // Extract quantity from title (e.g. "30 kapsułek", "48 tabletek", "100 ml")
+      const qtyMatch = title.match(/,\s*(\d+)\s*(?:kapsułek|tabletek|szt|sztuk|tabl|kaps|ml|g)\.?/i);
+      const quantity = qtyMatch ? `N${qtyMatch[1]}` : "";
+
+      const manufacturer = brand;
+
+      results.push({
+        name: title,
+        inn: substancja,
+        dosage,
+        quantity,
+        manufacturer,
+        country: "Poland",
+        currency: "PLN",
+        price_original: priceAmount,
+        in_stock: true,
+        url: productUrl,
+      });
+    }
+
+    logger.info({ query, count: results.length }, "apteline.pl search results");
+    return results;
+  } catch (err) {
+    logger.error({ err }, "apteline.pl scrape error");
+    return [];
+  }
+}
+
 async function searchSingleSite(
   query: string,
-  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan" | "belarus" | "kazakhstan",
+  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan" | "belarus" | "kazakhstan" | "poland",
   baseUrl: string,
   apiKey: string
 ): Promise<RawMedItem[]> {
@@ -411,6 +489,10 @@ async function searchSingleSite(
   // Kazakhstan: use direct HTML scraper (no AI needed)
   if (site === "kazakhstan") {
     return searchApteka103Kz(query);
+  }
+  // Poland: use Luigi's Box API embedded in apteline.pl
+  if (site === "poland") {
+    return searchApteline(query);
   }
 
   const siteConfig = {
@@ -557,11 +639,13 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
     : englishQuery;
 
   // For Uzbekistan/Belarus/Kazakhstan: prefer Russian name first (sites are Russian-language)
+  // For Poland: use English name (site search works with English drug names)
   const uzbekQuery = query;
   const belarusQuery = query;
   const kazakhstanQuery = query;
+  const polandQuery = englishQuery;
 
-  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults, belarusResults, kazakhstanResults] = await Promise.all([
+  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults, belarusResults, kazakhstanResults, polandResults] = await Promise.all([
     searchSingleSite(query, "tabletki", baseUrl, apiKey),
     searchSingleSite(egyptQuery, "egypt", baseUrl, apiKey),
     searchSingleSite(englishQuery, "turkey", baseUrl, apiKey),
@@ -569,9 +653,10 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
     searchSingleSite(uzbekQuery, "uzbekistan", baseUrl, apiKey),
     searchSingleSite(belarusQuery, "belarus", baseUrl, apiKey),
     searchSingleSite(kazakhstanQuery, "kazakhstan", baseUrl, apiKey),
+    searchSingleSite(polandQuery, "poland", baseUrl, apiKey),
   ]);
 
-  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults, ...belarusResults, ...kazakhstanResults];
+  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults, ...belarusResults, ...kazakhstanResults, ...polandResults];
 }
 
 router.get("/search", async (req, res) => {
@@ -591,11 +676,11 @@ router.get("/search", async (req, res) => {
     ]);
 
     const results: MedicationResult[] = rawItems.map((item) => {
-      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : item.currency === "BYN" ? "BYN" : item.currency === "KZT" ? "KZT" : "UAH";
-      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : currency === "BYN" ? rates.byn_to_rub : currency === "KZT" ? rates.kzt_to_rub : rates.eur_to_rub;
+      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : item.currency === "BYN" ? "BYN" : item.currency === "KZT" ? "KZT" : item.currency === "PLN" ? "PLN" : "UAH";
+      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : currency === "BYN" ? rates.byn_to_rub : currency === "KZT" ? rates.kzt_to_rub : currency === "PLN" ? rates.pln_to_rub : rates.eur_to_rub;
       const priceOriginal = Number(item.price_original) || 0;
-      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : currency === "BYN" ? "Belarus" : currency === "KZT" ? "Kazakhstan" : "Germany");
-      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : currency === "BYN" ? "apteka.103.by" : currency === "KZT" ? "apteka.103.kz" : "medpex.de";
+      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : currency === "BYN" ? "Belarus" : currency === "KZT" ? "Kazakhstan" : currency === "PLN" ? "Poland" : "Germany");
+      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : currency === "BYN" ? "apteka.103.by" : currency === "KZT" ? "apteka.103.kz" : currency === "PLN" ? "apteline.pl" : "medpex.de";
       const fallbackUrl = currency === "UAH"
         ? `https://tabletki.ua/search/?q=${encodeURIComponent(query)}`
         : currency === "EGP"
@@ -608,6 +693,8 @@ router.get("/search", async (req, res) => {
         ? `https://apteka.103.by/search/?q=${encodeURIComponent(query)}`
         : currency === "KZT"
         ? `https://apteka.103.kz/search/?q=${encodeURIComponent(query)}`
+        : currency === "PLN"
+        ? `https://apteline.pl/catalogsearch/result?q=${encodeURIComponent(query)}`
         : `https://www.medpex.de/search?query=${encodeURIComponent(query)}`;
       return {
         name: item.name || query,
