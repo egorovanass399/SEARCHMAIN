@@ -175,7 +175,7 @@ async function searchSingleSite(
     ? `Go to ilacabak.com and search for "${query}". Local brand names may differ (e.g. Brufen for ibuprofen). Find ALL matching products across ALL dosages and package sizes — do not stop at the first result. Return every dosage variant (e.g. 25mg, 50mg, 100mg, 200mg, 300mg) as a separate item. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (TRY number — required, non-zero), in_stock (boolean), url (string from ilacabak.com). Return only the JSON array, no explanation.`
     : site === "germany"
     ? `Go to medpex.de and search for "${query}". Find all matching products with current prices in EUR. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (EUR number — required, non-zero), in_stock (boolean), url (string from medpex.de). Return only the JSON array, no explanation.`
-    : `Go to arzonapteka.uz and search for "${query}". Find all matching products with current prices in UZS (Uzbek Som). Return a JSON array where each item has: name (string in English or Russian), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (UZS number — required, non-zero), in_stock (boolean), url (string from arzonapteka.uz). Return only the JSON array, no explanation.`;
+    : `Go to arzonapteka.uz and search for the drug "${query}". The query may contain Russian, English trade name, and INN — try searching by each if needed to find results. Find all matching products with current prices in UZS (Uzbek Som). Return a JSON array where each item has: name (string, original name from the site), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (positive UZS number — required, non-zero), in_stock (boolean), url (string from arzonapteka.uz). If nothing is found, return []. Return only the JSON array, no explanation.`;
 
   const requestUrl = `${baseUrl}/responses`;
   logger.info({ site, promptLength: prompt.length }, "Sending AI search request");
@@ -280,12 +280,17 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
     ? `${normalized.englishName} ${normalized.inn}`
     : englishQuery;
 
+  // For Uzbekistan use both original Russian query and english name for better matching
+  const uzbekQuery = normalized.englishName && query !== normalized.englishName
+    ? `${query} ${normalized.englishName} ${normalized.inn}`
+    : englishQuery;
+
   const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults] = await Promise.all([
     searchSingleSite(query, "tabletki", baseUrl, apiKey),
     searchSingleSite(egyptQuery, "egypt", baseUrl, apiKey),
     searchSingleSite(englishQuery, "turkey", baseUrl, apiKey),
     searchSingleSite(englishQuery, "germany", baseUrl, apiKey),
-    searchSingleSite(englishQuery, "uzbekistan", baseUrl, apiKey),
+    searchSingleSite(uzbekQuery, "uzbekistan", baseUrl, apiKey),
   ]);
 
   return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults];
