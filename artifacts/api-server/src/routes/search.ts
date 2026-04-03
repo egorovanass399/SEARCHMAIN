@@ -24,6 +24,7 @@ interface ExchangeRates {
   try_to_rub: number;
   eur_to_rub: number;
   uzs_to_rub: number;
+  byn_to_rub: number;
   updated_at: string;
 }
 
@@ -52,12 +53,14 @@ async function getExchangeRates(): Promise<ExchangeRates> {
       const rubToTry = data.rates["TRY"] || 0;
       const rubToEur = data.rates["EUR"] || 0;
       const rubToUzs = data.rates["UZS"] || 0;
+      const rubToByn = data.rates["BYN"] || 0;
       return {
         uah_to_rub: rubToUah > 0 ? 1 / rubToUah : 1.8,
         egp_to_rub: 1.98,
         try_to_rub: rubToTry > 0 ? 1 / rubToTry : 2.8,
         eur_to_rub: rubToEur > 0 ? 1 / rubToEur : 105,
         uzs_to_rub: rubToUzs > 0 ? 1 / rubToUzs : 0.0077,
+        byn_to_rub: rubToByn > 0 ? 1 / rubToByn : 29,
         updated_at: new Date().toISOString(),
       };
     }
@@ -70,6 +73,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
     try_to_rub: 2.8,
     eur_to_rub: 105,
     uzs_to_rub: 0.0077,
+    byn_to_rub: 29,
     updated_at: new Date().toISOString(),
   };
 }
@@ -201,15 +205,112 @@ async function searchLikiUz(query: string): Promise<RawMedItem[]> {
   }
 }
 
+async function searchApteka103By(query: string): Promise<RawMedItem[]> {
+  const url = `https://apteka.103.by/search/?q=${encodeURIComponent(query)}`;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+        "Accept-Language": "ru-RU,ru;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) {
+      logger.warn({ status: response.status }, "apteka.103.by search failed");
+      return [];
+    }
+    const html = await response.text();
+    const results: RawMedItem[] = [];
+
+    // Extract price_range + url pairs embedded in React hydration scripts
+    // Pattern: "price_range":"6,15 — 8,44 р.","url":"https://apteka.103.by/{slug}/{details}/{mfg}/"
+    const pattern = /"price_range":"([^"]+р\.)","url":"(https:\/\/apteka\.103\.by\/[^"]+)"/g;
+    let match;
+    const seen = new Set<string>();
+
+    while ((match = pattern.exec(html)) !== null) {
+      const priceRange = match[1]; // e.g. "6,15 — 8,44 р."
+      const productUrl = match[2]; // e.g. "https://apteka.103.by/nalgezin/52346-tabletki-275-mg-n10/krka/"
+
+      // Skip instruction pages and duplicates
+      if (productUrl.includes("-instruktsiya") || seen.has(productUrl)) continue;
+      seen.add(productUrl);
+
+      // Parse minimum price from price_range (take first number, replace comma with dot)
+      const priceMatch = priceRange.match(/([\d]+,[\d]+)/);
+      if (!priceMatch) continue;
+      const price = parseFloat(priceMatch[1].replace(",", "."));
+      if (!price || price <= 0) continue;
+
+      // Parse URL: /apteka.103.by/{drug_slug}/{sku}-{form}-{dosage}-n{qty}/{manufacturer}/
+      const urlPath = productUrl.replace("https://apteka.103.by/", "").replace(/\/$/, "");
+      const parts = urlPath.split("/");
+      if (parts.length < 2) continue;
+
+      const drugSlug = parts[0]; // e.g. "nurofen", "panadol-detskiy"
+      const skuDetails = parts[1] || ""; // e.g. "41141-tabletki-500-mg-n12"
+      const mfgSlug = parts[2] || ""; // e.g. "gsk_konsyumer"
+
+      // Capitalize drug name from slug
+      const drugName = drugSlug
+        .split("-")
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+
+      // Capitalize manufacturer
+      const manufacturer = mfgSlug
+        .split(/[-_]/)
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+
+      // Extract dosage (e.g., "500-mg" → "500 мг", "100-ml" → "100 мл")
+      const dosageMatch = skuDetails.match(/(\d+(?:,\d+)?)\s*-?\s*(mg|ml|g|mcg|mkg)/i);
+      const dosage = dosageMatch
+        ? `${dosageMatch[1]} ${dosageMatch[2].toLowerCase().replace("mg", "мг").replace("ml", "мл").replace(/^g$/, "г").replace("mcg", "мкг").replace("mkg", "мкг")}`
+        : "";
+
+      // Extract quantity (e.g., "n12" → "N12", "n10" → "N10")
+      const qtyMatch = skuDetails.match(/-n(\d+)/i);
+      const quantity = qtyMatch ? `N${qtyMatch[1]}` : "";
+
+      results.push({
+        name: drugName,
+        inn: "",
+        dosage,
+        quantity,
+        manufacturer,
+        country: "Belarus",
+        currency: "BYN",
+        price_original: price,
+        in_stock: true,
+        url: productUrl,
+      });
+
+      if (results.length >= 10) break;
+    }
+
+    logger.info({ query, count: results.length }, "apteka.103.by scrape results");
+    return results;
+  } catch (err) {
+    logger.error({ err }, "apteka.103.by scrape error");
+    return [];
+  }
+}
+
 async function searchSingleSite(
   query: string,
-  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan",
+  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan" | "belarus",
   baseUrl: string,
   apiKey: string
 ): Promise<RawMedItem[]> {
   // Uzbekistan: use direct HTML scraper (no AI needed)
   if (site === "uzbekistan") {
     return searchLikiUz(query);
+  }
+  // Belarus: use direct HTML scraper (no AI needed)
+  if (site === "belarus") {
+    return searchApteka103By(query);
   }
 
   const siteConfig = {
@@ -355,18 +456,20 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
     ? `${normalized.englishName} ${normalized.inn}`
     : englishQuery;
 
-  // For Uzbekistan: prefer Russian name first (site is Russian-language), fall back to English/INN
+  // For Uzbekistan/Belarus: prefer Russian name first (sites are Russian-language)
   const uzbekQuery = query;
+  const belarusQuery = query;
 
-  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults] = await Promise.all([
+  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults, belarusResults] = await Promise.all([
     searchSingleSite(query, "tabletki", baseUrl, apiKey),
     searchSingleSite(egyptQuery, "egypt", baseUrl, apiKey),
     searchSingleSite(englishQuery, "turkey", baseUrl, apiKey),
     searchSingleSite(englishQuery, "germany", baseUrl, apiKey),
     searchSingleSite(uzbekQuery, "uzbekistan", baseUrl, apiKey),
+    searchSingleSite(belarusQuery, "belarus", baseUrl, apiKey),
   ]);
 
-  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults];
+  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults, ...belarusResults];
 }
 
 router.get("/search", async (req, res) => {
@@ -386,11 +489,11 @@ router.get("/search", async (req, res) => {
     ]);
 
     const results: MedicationResult[] = rawItems.map((item) => {
-      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : "UAH";
-      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : rates.eur_to_rub;
+      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : item.currency === "BYN" ? "BYN" : "UAH";
+      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : currency === "BYN" ? rates.byn_to_rub : rates.eur_to_rub;
       const priceOriginal = Number(item.price_original) || 0;
-      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : "Germany");
-      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : "medpex.de";
+      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : currency === "BYN" ? "Belarus" : "Germany");
+      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : currency === "BYN" ? "apteka.103.by" : "medpex.de";
       const fallbackUrl = currency === "UAH"
         ? `https://tabletki.ua/search/?q=${encodeURIComponent(query)}`
         : currency === "EGP"
@@ -399,6 +502,8 @@ router.get("/search", async (req, res) => {
         ? `https://ilacabak.com/arama/${encodeURIComponent(query)}`
         : currency === "UZS"
         ? `https://liki.uz/shop/search?query=${encodeURIComponent(query)}`
+        : currency === "BYN"
+        ? `https://apteka.103.by/search/?q=${encodeURIComponent(query)}`
         : `https://www.medpex.de/search?query=${encodeURIComponent(query)}`;
       return {
         name: item.name || query,
