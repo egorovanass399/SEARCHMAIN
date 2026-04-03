@@ -23,6 +23,7 @@ interface ExchangeRates {
   egp_to_rub: number;
   try_to_rub: number;
   eur_to_rub: number;
+  uzs_to_rub: number;
   updated_at: string;
 }
 
@@ -50,11 +51,13 @@ async function getExchangeRates(): Promise<ExchangeRates> {
       const rubToUah = data.rates["UAH"] || 0;
       const rubToTry = data.rates["TRY"] || 0;
       const rubToEur = data.rates["EUR"] || 0;
+      const rubToUzs = data.rates["UZS"] || 0;
       return {
         uah_to_rub: rubToUah > 0 ? 1 / rubToUah : 1.8,
         egp_to_rub: 1.98,
         try_to_rub: rubToTry > 0 ? 1 / rubToTry : 2.8,
         eur_to_rub: rubToEur > 0 ? 1 / rubToEur : 105,
+        uzs_to_rub: rubToUzs > 0 ? 1 / rubToUzs : 0.0077,
         updated_at: new Date().toISOString(),
       };
     }
@@ -66,6 +69,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
     egp_to_rub: 1.98,
     try_to_rub: 2.8,
     eur_to_rub: 105,
+    uzs_to_rub: 0.0077,
     updated_at: new Date().toISOString(),
   };
 }
@@ -129,7 +133,7 @@ Return only the JSON, no other text.`,
 
 async function searchSingleSite(
   query: string,
-  site: "tabletki" | "egypt" | "turkey" | "germany",
+  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan",
   baseUrl: string,
   apiKey: string
 ): Promise<RawMedItem[]> {
@@ -154,6 +158,11 @@ async function searchSingleSite(
       currency: "EUR",
       country: "Germany",
     },
+    uzbekistan: {
+      domain: "arzonapteka.uz",
+      currency: "UZS",
+      country: "Uzbekistan",
+    },
   };
 
   const cfg = siteConfig[site];
@@ -164,7 +173,9 @@ async function searchSingleSite(
     ? `Go to dwaprices.com and search for "${query}". Local brand names may differ (e.g. Brufen for ibuprofen). Open each product page you find. CRITICAL RULES for dwaprices.com: (1) Each product page shows a price history table — ALWAYS take the FIRST row (most recent date) as the current price. (2) NEVER return price_original as 0 or null — if you see a price number on the page, use it. (3) The price is always in EGP (Egyptian Pounds) and will be a positive number. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (positive EGP number from the most recent price row — REQUIRED), in_stock (boolean), url (string from dwaprices.com). Return only the JSON array, no explanation.`
     : site === "turkey"
     ? `Go to ilacabak.com and search for "${query}". Local brand names may differ (e.g. Brufen for ibuprofen). Find ALL matching products across ALL dosages and package sizes — do not stop at the first result. Return every dosage variant (e.g. 25mg, 50mg, 100mg, 200mg, 300mg) as a separate item. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (TRY number — required, non-zero), in_stock (boolean), url (string from ilacabak.com). Return only the JSON array, no explanation.`
-    : `Go to medpex.de and search for "${query}". Find all matching products with current prices in EUR. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (EUR number — required, non-zero), in_stock (boolean), url (string from medpex.de). Return only the JSON array, no explanation.`;
+    : site === "germany"
+    ? `Go to medpex.de and search for "${query}". Find all matching products with current prices in EUR. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (EUR number — required, non-zero), in_stock (boolean), url (string from medpex.de). Return only the JSON array, no explanation.`
+    : `Go to arzonapteka.uz and search for "${query}". Find all matching products with current prices in UZS (Uzbek Som). Return a JSON array where each item has: name (string in English or Russian), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (UZS number — required, non-zero), in_stock (boolean), url (string from arzonapteka.uz). Return only the JSON array, no explanation.`;
 
   const requestUrl = `${baseUrl}/responses`;
   logger.info({ site, promptLength: prompt.length }, "Sending AI search request");
@@ -269,14 +280,15 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
     ? `${normalized.englishName} ${normalized.inn}`
     : englishQuery;
 
-  const [tablekiResults, egyptResults, turkeyResults, germanyResults] = await Promise.all([
+  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults] = await Promise.all([
     searchSingleSite(query, "tabletki", baseUrl, apiKey),
     searchSingleSite(egyptQuery, "egypt", baseUrl, apiKey),
     searchSingleSite(englishQuery, "turkey", baseUrl, apiKey),
     searchSingleSite(englishQuery, "germany", baseUrl, apiKey),
+    searchSingleSite(englishQuery, "uzbekistan", baseUrl, apiKey),
   ]);
 
-  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults];
+  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults];
 }
 
 router.get("/search", async (req, res) => {
@@ -296,17 +308,19 @@ router.get("/search", async (req, res) => {
     ]);
 
     const results: MedicationResult[] = rawItems.map((item) => {
-      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : "UAH";
-      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : rates.eur_to_rub;
+      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : "UAH";
+      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : rates.eur_to_rub;
       const priceOriginal = Number(item.price_original) || 0;
-      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : "Germany");
-      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : "medpex.de";
+      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : "Germany");
+      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "arzonapteka.uz" : "medpex.de";
       const fallbackUrl = currency === "UAH"
         ? `https://tabletki.ua/search/?q=${encodeURIComponent(query)}`
         : currency === "EGP"
         ? `https://dwaprices.com/search.php?q=${encodeURIComponent(query)}`
         : currency === "TRY"
         ? `https://ilacabak.com/arama/${encodeURIComponent(query)}`
+        : currency === "UZS"
+        ? `https://arzonapteka.uz/search?q=${encodeURIComponent(query)}`
         : `https://www.medpex.de/search?query=${encodeURIComponent(query)}`;
       return {
         name: item.name || query,
