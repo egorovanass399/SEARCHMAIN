@@ -86,7 +86,7 @@ export default function Home() {
               </div>
               <Input
                 type="text"
-                placeholder="Search for medication (e.g. Paracetamol, Nurofen)..."
+                placeholder=""
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 className="pl-12 pr-24 h-14 md:h-16 text-lg rounded-2xl shadow-sm border-muted-foreground/20 focus-visible:ring-primary focus-visible:border-primary transition-all bg-card"
