@@ -63,9 +63,6 @@ export default function Home() {
               <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-foreground mb-4">
                 Search
               </h1>
-              <p className="text-lg text-muted-foreground max-w-lg mx-auto">
-                Compare medication prices instantly across borders. Enter a drug name in Russian or English to get real-time prices from pharmacies.
-              </p>
             </div>
           )}
 
