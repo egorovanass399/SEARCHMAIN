@@ -61,7 +61,7 @@ export default function Home() {
                 <Pill className="h-8 w-8 text-primary" />
               </div>
               <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-foreground mb-4">
-                PharmaSearch
+                Search
               </h1>
               <p className="text-lg text-muted-foreground max-w-lg mx-auto">
                 Compare medication prices instantly across borders. Enter a drug name in Russian or English to get real-time prices from pharmacies.
@@ -76,7 +76,7 @@ export default function Home() {
                   <Pill className="h-5 w-5 text-primary" />
                 </div>
                 <h1 className="text-xl font-bold tracking-tight text-foreground">
-                  PharmaSearch
+                  Search
                 </h1>
               </div>
             </div>
