@@ -1,15 +1,16 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: PharmaSearch API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: search
+    description: Medication search
 paths:
   /healthz:
     get:
@@ -24,6 +25,51 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /search:
+    get:
+      operationId: searchMedications
+      tags: [search]
+      summary: Search medications by name
+      description: Searches for medication prices on tabletki.ua and sallypharmacies.com using AI web search
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema:
+            type: string
+          description: Medication name to search for
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /exchange-rates:
+    get:
+      operationId: getExchangeRates
+      tags: [search]
+      summary: Get current exchange rates
+      description: Returns UAH and EGP exchange rates relative to RUB
+      responses:
+        "200":
+          description: Exchange rates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeRates"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +79,84 @@ components:
           type: string
       required:
         - status
-
+    MedicationResult:
+      type: object
+      properties:
+        name:
+          type: string
+        inn:
+          type: string
+        dosage:
+          type: string
+        quantity:
+          type: string
+        manufacturer:
+          type: string
+        country:
+          type: string
+        price_original:
+          type: number
+        currency:
+          type: string
+        price_rub:
+          type: number
+        source:
+          type: string
+        in_stock:
+          type: boolean
+        url:
+          type: string
+      required:
+        - name
+        - inn
+        - dosage
+        - quantity
+        - manufacturer
+        - country
+        - price_original
+        - currency
+        - price_rub
+        - source
+        - in_stock
+        - url
+    ExchangeRates:
+      type: object
+      properties:
+        uah_to_rub:
+          type: number
+        egp_to_rub:
+          type: number
+        updated_at:
+          type: string
+      required:
+        - uah_to_rub
+        - egp_to_rub
+        - updated_at
+    SearchResponse:
+      type: object
+      properties:
+        query:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/MedicationResult"
+        exchange_rates:
+          $ref: "#/components/schemas/ExchangeRates"
+        searched_at:
+          type: string
+      required:
+        - query
+        - results
+        - exchange_rates
+        - searched_at
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+      required:
+        - error
+        - message
