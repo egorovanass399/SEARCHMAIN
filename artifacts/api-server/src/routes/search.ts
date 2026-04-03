@@ -131,12 +131,87 @@ Return only the JSON, no other text.`,
   }
 }
 
+async function searchLikiUz(query: string): Promise<RawMedItem[]> {
+  const url = `https://liki.uz/shop/search?query=${encodeURIComponent(query)}`;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+        "Accept-Language": "ru-RU,ru;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) {
+      logger.warn({ status: response.status }, "liki.uz search failed");
+      return [];
+    }
+    const html = await response.text();
+    const results: RawMedItem[] = [];
+
+    // Split into catalog-block sections
+    const blocks = html.split('<div class="catalog-block">').slice(1);
+
+    for (const block of blocks) {
+      // Extract URL and name
+      const titleMatch = block.match(/<div class="catalog-block__title"><a href="(https:\/\/liki\.uz\/shop\/[^"]+)"[^>]*>([^<]+)<\/a>/);
+      if (!titleMatch) continue;
+      // Skip pharmacy/city sub-links (they end with /pharmacy/...)
+      if (titleMatch[1].includes("/pharmacy/")) continue;
+      const productUrl = titleMatch[1];
+      const name = titleMatch[2].trim();
+
+      // Extract manufacturer
+      const mfgMatch = block.match(/<div class="catalog-block__subtitle">([^<]+)<\/div>/);
+      const manufacturer = mfgMatch ? mfgMatch[1].trim() : "";
+
+      // Extract price from "от <span class="span">28 000</span> сум"
+      const priceMatch = block.match(/<span class="span">([\d\s]+)<\/span>/);
+      if (!priceMatch) continue;
+      const price = parseInt(priceMatch[1].replace(/\s/g, ""), 10);
+      if (!price || price <= 0) continue;
+
+      // Extract dosage (e.g., "200 мг", "100 мг/5 мл", "0.5%")
+      const dosageMatch = name.match(/[\d,]+\s*(?:мг|мкг|г|мл|%|МЕ|ME)(?:\/[\d,]+\s*(?:мг|мкг|г|мл))?/);
+      const dosage = dosageMatch ? dosageMatch[0].trim() : "";
+
+      // Extract quantity (e.g., "№20", "150 мл флакон")
+      const qtyMatch = name.match(/(?:№\s*\d+|\d+\s*(?:шт|капс|таб|амп|фл|блист|саше))/i);
+      const quantity = qtyMatch ? qtyMatch[0].trim() : "";
+
+      results.push({
+        name,
+        inn: "",
+        dosage,
+        quantity,
+        manufacturer,
+        country: "Uzbekistan",
+        currency: "UZS",
+        price_original: price,
+        in_stock: true,
+        url: productUrl,
+      });
+    }
+
+    logger.info({ query, count: results.length }, "liki.uz scrape results");
+    return results.slice(0, 10);
+  } catch (err) {
+    logger.error({ err }, "liki.uz scrape error");
+    return [];
+  }
+}
+
 async function searchSingleSite(
   query: string,
   site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan",
   baseUrl: string,
   apiKey: string
 ): Promise<RawMedItem[]> {
+  // Uzbekistan: use direct HTML scraper (no AI needed)
+  if (site === "uzbekistan") {
+    return searchLikiUz(query);
+  }
+
   const siteConfig = {
     tabletki: {
       domain: "tabletki.ua",
@@ -159,7 +234,7 @@ async function searchSingleSite(
       country: "Germany",
     },
     uzbekistan: {
-      domain: "arzonapteka.uz",
+      domain: "liki.uz",
       currency: "UZS",
       country: "Uzbekistan",
     },
@@ -315,7 +390,7 @@ router.get("/search", async (req, res) => {
       const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : rates.eur_to_rub;
       const priceOriginal = Number(item.price_original) || 0;
       const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : "Germany");
-      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "arzonapteka.uz" : "medpex.de";
+      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : "medpex.de";
       const fallbackUrl = currency === "UAH"
         ? `https://tabletki.ua/search/?q=${encodeURIComponent(query)}`
         : currency === "EGP"
@@ -323,7 +398,7 @@ router.get("/search", async (req, res) => {
         : currency === "TRY"
         ? `https://ilacabak.com/arama/${encodeURIComponent(query)}`
         : currency === "UZS"
-        ? `https://arzonapteka.uz/search?q=${encodeURIComponent(query)}`
+        ? `https://liki.uz/shop/search?query=${encodeURIComponent(query)}`
         : `https://www.medpex.de/search?query=${encodeURIComponent(query)}`;
       return {
         name: item.name || query,
