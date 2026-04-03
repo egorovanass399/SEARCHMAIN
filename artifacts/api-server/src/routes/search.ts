@@ -28,6 +28,7 @@ interface ExchangeRates {
   kzt_to_rub: number;
   pln_to_rub: number;
   inr_to_rub: number;
+  gel_to_rub: number;
   updated_at: string;
 }
 
@@ -60,6 +61,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
       const rubToKzt = data.rates["KZT"] || 0;
       const rubToPln = data.rates["PLN"] || 0;
       const rubToInr = data.rates["INR"] || 0;
+      const rubToGel = data.rates["GEL"] || 0;
       return {
         uah_to_rub: rubToUah > 0 ? 1 / rubToUah : 1.8,
         egp_to_rub: 1.98,
@@ -70,6 +72,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
         kzt_to_rub: rubToKzt > 0 ? 1 / rubToKzt : 0.21,
         pln_to_rub: rubToPln > 0 ? 1 / rubToPln : 24,
         inr_to_rub: rubToInr > 0 ? 1 / rubToInr : 1.07,
+        gel_to_rub: rubToGel > 0 ? 1 / rubToGel : 33,
         updated_at: new Date().toISOString(),
       };
     }
@@ -86,6 +89,7 @@ async function getExchangeRates(): Promise<ExchangeRates> {
     kzt_to_rub: 0.21,
     pln_to_rub: 24,
     inr_to_rub: 1.07,
+    gel_to_rub: 33,
     updated_at: new Date().toISOString(),
   };
 }
@@ -478,7 +482,7 @@ async function searchApteline(query: string): Promise<RawMedItem[]> {
 
 async function searchSingleSite(
   query: string,
-  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan" | "belarus" | "kazakhstan" | "poland" | "india",
+  site: "tabletki" | "egypt" | "turkey" | "germany" | "uzbekistan" | "belarus" | "kazakhstan" | "poland" | "india" | "georgia",
   baseUrl: string,
   apiKey: string
 ): Promise<RawMedItem[]> {
@@ -530,6 +534,11 @@ async function searchSingleSite(
       currency: "INR",
       country: "India",
     },
+    georgia: {
+      domain: "aversi.ge",
+      currency: "GEL",
+      country: "Georgia",
+    },
   };
 
   const cfg = siteConfig[site];
@@ -544,6 +553,8 @@ async function searchSingleSite(
     ? `Go to medpex.de and search for "${query}". Find all matching products with current prices in EUR. Return a JSON array where each item has: name (string in English), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string), price_original (EUR number — required, non-zero), in_stock (boolean), url (string from medpex.de). Return only the JSON array, no explanation.`
     : site === "india"
     ? `Search on www.1mg.com for the medication "${query}" and its generic equivalents. On 1mg.com, open the search results page and click on individual product listings to find prices in INR (₹). Look for tablets, capsules, suspensions with different dosages. Indian brand names may differ from international names (e.g. ibuprofen is sold as Brufen, Combiflam, Ibugesic, Sumo etc.). Find at least 3-5 products with prices. Return a JSON array where each item has: name (full product name from 1mg.com), inn (active ingredient in English), dosage (e.g. "400 mg"), quantity (e.g. "10 Tablet"), manufacturer (company name), price_original (price in INR as a number, e.g. 45.50), in_stock (true), url (full URL of the product page on 1mg.com). Return only the JSON array, no explanation.`
+    : site === "georgia"
+    ? `Go to www.aversi.ge and search for the medication "${query}". Aversi is the main pharmacy chain in Georgia. The site is in Georgian/Russian. Search for the drug and find products with prices in GEL (Georgian Lari, ₾). Different brands and dosages may be listed. Return a JSON array where each item has: name (product name), inn (active ingredient in English), dosage (e.g. "400 mg"), quantity (e.g. "10 tablets"), manufacturer (company name), price_original (price in GEL as a number, e.g. 12.50), in_stock (true), url (full URL of the product page on aversi.ge or the search results page). Return only the JSON array, no explanation.`
     : `Go to https://arzonapteka.uz/ru/choose-pharmacy and find the medication "${query}". On this page there is a search box at the top — type "${query}" in it and wait for results. You will see a list of pharmacies with prices in UZS (Uzbek Som). Pick up to 3 different price entries. Return a JSON array where each item has: name (drug name as shown), inn (active ingredient in English), dosage (string), quantity (string), manufacturer (string or "Unknown"), price_original (positive UZS number — required), in_stock (true), url ("https://arzonapteka.uz/ru/choose-pharmacy"). If nothing found, return []. Return only the JSON array, no explanation.`;
 
   const requestUrl = `${baseUrl}/responses`;
@@ -656,8 +667,9 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
   const kazakhstanQuery = query;
   const polandQuery = englishQuery;
   const indiaQuery = englishQuery;
+  const georgiaQuery = englishQuery;
 
-  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults, belarusResults, kazakhstanResults, polandResults, indiaResults] = await Promise.all([
+  const [tablekiResults, egyptResults, turkeyResults, germanyResults, uzbekistanResults, belarusResults, kazakhstanResults, polandResults, indiaResults, georgiaResults] = await Promise.all([
     searchSingleSite(query, "tabletki", baseUrl, apiKey),
     searchSingleSite(egyptQuery, "egypt", baseUrl, apiKey),
     searchSingleSite(englishQuery, "turkey", baseUrl, apiKey),
@@ -667,9 +679,10 @@ async function searchWithAI(query: string): Promise<RawMedItem[]> {
     searchSingleSite(kazakhstanQuery, "kazakhstan", baseUrl, apiKey),
     searchSingleSite(polandQuery, "poland", baseUrl, apiKey),
     searchSingleSite(indiaQuery, "india", baseUrl, apiKey),
+    searchSingleSite(georgiaQuery, "georgia", baseUrl, apiKey),
   ]);
 
-  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults, ...belarusResults, ...kazakhstanResults, ...polandResults, ...indiaResults];
+  return [...tablekiResults, ...egyptResults, ...turkeyResults, ...germanyResults, ...uzbekistanResults, ...belarusResults, ...kazakhstanResults, ...polandResults, ...indiaResults, ...georgiaResults];
 }
 
 router.get("/search", async (req, res) => {
@@ -689,11 +702,11 @@ router.get("/search", async (req, res) => {
     ]);
 
     const results: MedicationResult[] = rawItems.map((item) => {
-      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : item.currency === "BYN" ? "BYN" : item.currency === "KZT" ? "KZT" : item.currency === "PLN" ? "PLN" : item.currency === "INR" ? "INR" : "UAH";
-      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : currency === "BYN" ? rates.byn_to_rub : currency === "KZT" ? rates.kzt_to_rub : currency === "PLN" ? rates.pln_to_rub : currency === "INR" ? rates.inr_to_rub : rates.eur_to_rub;
+      const currency = item.currency === "EGP" ? "EGP" : item.currency === "TRY" ? "TRY" : item.currency === "EUR" ? "EUR" : item.currency === "UZS" ? "UZS" : item.currency === "BYN" ? "BYN" : item.currency === "KZT" ? "KZT" : item.currency === "PLN" ? "PLN" : item.currency === "INR" ? "INR" : item.currency === "GEL" ? "GEL" : "UAH";
+      const rate = currency === "UAH" ? rates.uah_to_rub : currency === "EGP" ? rates.egp_to_rub : currency === "TRY" ? rates.try_to_rub : currency === "UZS" ? rates.uzs_to_rub : currency === "BYN" ? rates.byn_to_rub : currency === "KZT" ? rates.kzt_to_rub : currency === "PLN" ? rates.pln_to_rub : currency === "INR" ? rates.inr_to_rub : currency === "GEL" ? rates.gel_to_rub : rates.eur_to_rub;
       const priceOriginal = Number(item.price_original) || 0;
-      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : currency === "BYN" ? "Belarus" : currency === "KZT" ? "Kazakhstan" : currency === "PLN" ? "Poland" : currency === "INR" ? "India" : "Germany");
-      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : currency === "BYN" ? "apteka.103.by" : currency === "KZT" ? "apteka.103.kz" : currency === "PLN" ? "apteline.pl" : currency === "INR" ? "1mg.com" : "medpex.de";
+      const country = item.country || (currency === "UAH" ? "Ukraine" : currency === "EGP" ? "Egypt" : currency === "TRY" ? "Turkey" : currency === "UZS" ? "Uzbekistan" : currency === "BYN" ? "Belarus" : currency === "KZT" ? "Kazakhstan" : currency === "PLN" ? "Poland" : currency === "INR" ? "India" : currency === "GEL" ? "Georgia" : "Germany");
+      const source = currency === "UAH" ? "tabletki.ua" : currency === "EGP" ? "dwaprices.com" : currency === "TRY" ? "ilacabak.com" : currency === "UZS" ? "liki.uz" : currency === "BYN" ? "apteka.103.by" : currency === "KZT" ? "apteka.103.kz" : currency === "PLN" ? "apteline.pl" : currency === "INR" ? "1mg.com" : currency === "GEL" ? "aversi.ge" : "medpex.de";
       const fallbackUrl = currency === "UAH"
         ? `https://tabletki.ua/search/?q=${encodeURIComponent(query)}`
         : currency === "EGP"
@@ -710,6 +723,8 @@ router.get("/search", async (req, res) => {
         ? `https://apteline.pl/catalogsearch/result?q=${encodeURIComponent(query)}`
         : currency === "INR"
         ? `https://www.1mg.com/search/all?name=${encodeURIComponent(query)}`
+        : currency === "GEL"
+        ? `https://www.aversi.ge/ru/search/?q=${encodeURIComponent(query)}`
         : `https://www.medpex.de/search?query=${encodeURIComponent(query)}`;
       return {
         name: item.name || query,
