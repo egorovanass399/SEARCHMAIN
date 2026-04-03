@@ -254,10 +254,10 @@ async function searchSingleSite(
 }
 
 async function searchWithAI(query: string): Promise<RawMedItem[]> {
-  const baseUrl = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
-  const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+  const baseUrl = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL ?? "https://api.openai.com/v1";
+  const apiKey = process.env.OPENAI_API_KEY ?? process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
 
-  if (!baseUrl || !apiKey) return [];
+  if (!apiKey) return [];
 
   // First normalize the query to English/INN — needed for egyptiandrugstore.com which only supports English
   const normalized = await normalizeDrugQuery(query, baseUrl, apiKey);
